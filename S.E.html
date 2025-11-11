@@ -1,0 +1,961 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <title>FusaSegura — Turn-by-turn</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <style>
+    html,body,#app { height:100%; margin:0; font-family: Inter, Arial, sans-serif; background:#f6f8fb; color:#222; }
+    .container { display:flex; height:100%; gap:12px; padding:12px; box-sizing:border-box; }
+    .left { width:460px; min-width:260px; background:#fff; border-radius:12px; padding:16px; box-shadow:0 6px 18px rgba(20,30,50,0.06); display:flex; flex-direction:column; gap:12px; }
+    h1{ margin:0; font-size:22px; color:#111; }
+    .lead { margin:0; color:#666; font-size:13px; }
+    .services { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:8px; }
+    .svc-btn { padding:12px;border-radius:10px; background:#fafafa; border:1px solid #eee; cursor:pointer; display:flex; gap:10px; align-items:center; justify-content:center; font-weight:700; }
+    #map { flex:1; border-radius:12px; overflow:hidden; min-height:520px; }
+    .panel { background:#fff; padding:12px; border-radius:10px; box-shadow:0 6px 18px rgba(20,30,50,0.04); }
+    .modal-backdrop{ position:fixed; inset:0; display:none; align-items:center; justify-content:center; background:rgba(12,18,30,0.45); z-index:9999; }
+    .modal { width:640px; max-width:96%; background:#fff; border-radius:12px; padding:16px; box-shadow:0 10px 30px rgba(0,0,0,0.25); max-height:86vh; overflow:auto; }
+    .input, textarea, select { width:100%; padding:10px; border-radius:8px; border:1px solid #e6e9ef; box-sizing:border-box; font-size:14px; }
+    .btn { padding:10px 12px; background:#0b84ff; color:white; border:none; border-radius:8px; cursor:pointer; font-weight:600; }
+    .btn.secondary { background:#f1f3f5; color:#222; }
+    .muted{ color:#666; font-size:13px; }
+    .report-list { max-height:300px; overflow:auto; display:flex; flex-direction:column; gap:8px; margin-top:8px; }
+    .report-item { padding:10px; border-radius:8px; border:1px solid #f0f0f0; display:flex; justify-content:space-between; gap:10px; align-items:center; }
+    .status-tag { padding:6px 8px; border-radius:999px; font-size:12px; color:white; }
+    .st-ESP{ background:#6c757d; } .st-CAM{ background:#ffb020; } .st-AT{ background:#28a745; }
+    .top-row { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+    .login-small { font-size:13px; color:#444; }
+    .user-list { max-height:180px; overflow:auto; margin-top:8px; display:flex; flex-direction:column; gap:8px; }
+    .user-item{ padding:8px; border-radius:8px; background:#f8f9fb; display:flex; justify-content:space-between; align-items:center; gap:8px; border:1px solid #eef2f6; }
+    .admin-panel { display:none; }
+    .small { font-size:12px; color:#666; }
+    .audit-list { max-height:220px; overflow:auto; display:flex; flex-direction:column; gap:6px; margin-top:8px; }
+    .audit-item { padding:8px; border-radius:8px; background:#fbfbfd; border:1px solid #eceff5; font-size:13px; }
+    .header-actions { display:flex; gap:8px; align-items:center; }
+    .account-icon { font-size:48px; width:100%; text-align:center; padding:14px 0; border-radius:8px; background:#f6fbf6; border:1px solid #eef8ee; margin-bottom:8px; }
+    .svc-loc-row { display:flex; gap:8px; align-items:center; margin-top:8px; }
+    .route-info { margin-top:8px; padding:8px; border-radius:8px; background:#f7fbff; border:1px solid #e6f0fb; font-size:13px; color:#034d8c; }
+    .steps-list { margin-top:8px; max-height:260px; overflow:auto; border:1px solid #eef6ff; border-radius:8px; padding:6px; background:#fff; }
+    .step-item { padding:8px; border-radius:6px; border:1px solid #f0f6ff; margin-bottom:6px; cursor:pointer; }
+    .step-item:hover { background:#f2fbff; }
+    .step-title { font-weight:700; }
+    .small-muted { font-size:12px; color:#666; }
+    @media (max-width:1000px){ .modal{ width:94%; } .container { flex-direction:column; } .left{ width:100%; } #map{ min-height:50vh; } }
+  </style>
+</head>
+<body>
+  <div id="app" class="container">
+    <div class="left">
+      <div class="top-row">
+        <div>
+          <h1>FusaSegura</h1>
+          <p class="lead">Reporta emergencias — Policía, Tránsito, Bomberos, Ambulancias.</p>
+        </div>
+        <div class="header-actions">
+          <div id="currentUser" class="small muted">No autenticado</div>
+          <button id="btnOpenLogin" class="btn">Iniciar sesión</button>
+          <button id="btnLogoutTop" class="btn secondary" style="display:none;">Cerrar sesión</button>
+        </div>
+      </div>
+
+      <!-- ICON AREA -->
+      <div id="accountIconArea" style="display:none;">
+        <div id="accountIcon" class="account-icon">🛡️</div>
+        <div id="accountLabel" style="text-align:center; font-weight:700; color:#333;"></div>
+      </div>
+
+      <!-- CIUDADANO -->
+      <div id="citizenPanel" class="panel">
+        <div class="muted">Selecciona un servicio y escribe el asunto</div>
+        <div class="services" id="servicesContainer">
+          <button class="svc-btn" data-service="policia">🚓 Policía</button>
+          <button class="svc-btn" data-service="transito">🚦 Tránsito</button>
+          <button class="svc-btn" data-service="bomberos">🚒 Bomberos</button>
+          <button class="svc-btn" data-service="ambulancia">🚑 Ambulancias</button>
+        </div>
+
+        <div style="margin-top:12px;">
+          <div class="muted">Tus reportes recientes</div>
+          <div id="recentReports" class="report-list"></div>
+        </div>
+
+        <footer class="small">
+          Usa "Iniciar sesión" para acceder como Servicio o Administrador.
+        </footer>
+      </div>
+
+      <!-- SERVICIO -->
+      <div id="servicePanel" class="panel" style="display:none;">
+        <div class="muted">Dashboard del servicio</div>
+
+        <div class="svc-loc-row">
+          <button id="btnUseMyLoc" class="btn secondary">Usar mi ubicación</button>
+          <button id="btnClearRoute" class="btn secondary" title="Quitar ruta visible">Borrar ruta</button>
+        </div>
+        <div class="small-muted">También puedes arrastrar el marcador del servicio en el mapa para ajustar ubicación.</div>
+
+        <div id="svcDashboard" style="display:none; margin-top:8px;">
+          <div class="muted">Reportes para tu servicio</div>
+          <div id="svcReports" class="report-list"></div>
+        </div>
+      </div>
+
+      <!-- ADMIN -->
+      <div id="adminPanel" class="panel admin-panel" style="display:none;">
+        <div class="muted">Panel administrador — gestiona usuarios, contraseñas y auditoría</div>
+
+        <div style="margin-top:8px; display:flex; flex-direction:column; gap:8px;">
+          <div id="adminActions" style="display:none;">
+            <div style="display:flex; gap:8px;">
+              <button id="btnShowUsers" class="btn secondary">Ver/Administrar cuentas</button>
+              <button id="btnShowReports" class="btn secondary">Ver reportes</button>
+              <button id="btnShowAudit" class="btn secondary">Ver auditoría</button>
+              <button id="btnExportCSV" class="btn">Exportar CSV</button>
+              <button id="btnDeleteAll" class="btn secondary" title="Eliminar todos los reportes">Borrar todos</button>
+            </div>
+
+            <div id="adminUsers" style="display:none; margin-top:8px;">
+              <div class="muted">Cuentas en este navegador</div>
+              <div id="userList" class="user-list"></div>
+            </div>
+
+            <div id="adminReports" style="display:none; margin-top:8px;">
+              <div class="muted">Reportes (todos los servicios)</div>
+              <div id="adminReportList" class="report-list"></div>
+            </div>
+
+            <div id="adminAudit" style="display:none; margin-top:8px;">
+              <div class="muted">Registro de Auditoría</div>
+              <div id="auditList" class="audit-list"></div>
+              <div style="display:flex; gap:8px; margin-top:8px;">
+                <button id="btnExportAuditCSV" class="btn">Exportar auditoría</button>
+                <button id="btnClearAudit" class="btn secondary">Limpiar auditoría</button>
+              </div>
+            </div>
+
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+    <div id="map"></div>
+  </div>
+
+  <!-- LOGIN MODAL -->
+  <div id="loginModal" class="modal-backdrop">
+    <div class="modal" role="dialog" aria-modal="true">
+      <h3>Iniciar sesión / Crear cuenta</h3>
+      <div style="margin-top:8px; display:flex; flex-direction:column; gap:8px;">
+        <label class="small muted">Rol</label>
+        <select id="loginRole" class="input">
+          <option value="service">Servicio</option>
+          <option value="admin">Administrador</option>
+        </select>
+
+        <div id="loginServiceRow">
+          <label class="small muted">Servicio</label>
+          <select id="loginService" class="input">
+            <option value="policia">Policía</option>
+            <option value="transito">Tránsito</option>
+            <option value="bomberos">Bomberos</option>
+            <option value="ambulancia">Ambulancias</option>
+          </select>
+        </div>
+
+        <label class="small muted">Usuario</label>
+        <input id="loginUser" class="input" placeholder="usuario" />
+
+        <label class="small muted">Contraseña</label>
+        <input id="loginPass" type="password" class="input" placeholder="contraseña" />
+
+        <div style="display:flex; gap:8px; align-items:center;">
+          <input id="loginCreate" type="checkbox" />
+          <label for="loginCreate" class="small muted">Crear cuenta si no existe (solo para Servicio)</label>
+        </div>
+
+        <div style="display:flex; gap:8px; justify-content:flex-end;">
+          <button id="btnCloseLogin" class="btn secondary">Cancelar</button>
+          <button id="btnDoLogin" class="btn">Continuar</button>
+        </div>
+
+        <div class="muted small" id="loginHelp">Si marcas "Crear cuenta" se generará una cuenta local para el servicio seleccionado (guardada en este navegador).</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Report modal -->
+  <div id="modalBackdrop" class="modal-backdrop" style="display:none;">
+    <div class="modal" role="dialog" aria-modal="true">
+      <h3 id="modalTitle">Reportar emergencia</h3>
+      <div style="margin-top:8px;">
+        <label class="muted">Servicio</label>
+        <div id="modalService" style="font-weight:700; margin-bottom:8px;"></div>
+
+        <label class="muted">Asunto</label>
+        <textarea id="inputAsunto" rows="3" placeholder="Describe brevemente la emergencia..." class="input"></textarea>
+
+        <div style="display:flex; gap:8px; margin-top:8px;">
+          <input id="inputLat" class="input" placeholder="Latitud (opcional)" />
+          <input id="inputLng" class="input" placeholder="Longitud (opcional)" />
+        </div>
+
+        <div style="display:flex; gap:8px; margin-top:10px; justify-content:flex-end;">
+          <button id="btnCancelModal" class="btn secondary">Cancelar</button>
+          <button id="btnReport" class="btn">Reportar</button>
+        </div>
+        <p class="muted" style="margin-top:8px;">Si niegas geolocalización, ingresa coordenadas manualmente.</p>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    /* ---------- util / storage ---------- */
+    const REPORTS_KEY = 'fusaSegura_reports_v1';
+    const USERS_KEY = 'fusa_users_v1';
+    const AUDIT_KEY = 'fusa_audit_v1';
+    const CHANNEL_NAME = 'fusaSegura_channel_v1';
+    const STATUSES = [{code:'ESP',label:'Espere un momento'},{code:'CAM',label:'En camino'},{code:'AT',label:'Atendido'}];
+
+    function uid(prefix='r'){ return prefix + Date.now().toString(36) + Math.random().toString(36).slice(2,6); }
+    function loadReports(){ try{ return JSON.parse(localStorage.getItem(REPORTS_KEY) || '[]'); } catch { return []; } }
+    function saveReports(arr){ localStorage.setItem(REPORTS_KEY, JSON.stringify(arr)); }
+    function loadUsers(){ try{ return JSON.parse(localStorage.getItem(USERS_KEY) || '[]'); } catch { return []; } }
+    function saveUsers(arr){ localStorage.setItem(USERS_KEY, JSON.stringify(arr)); }
+    function loadAudit(){ try{ return JSON.parse(localStorage.getItem(AUDIT_KEY) || '[]'); } catch { return []; } }
+    function saveAudit(arr){ localStorage.setItem(AUDIT_KEY, JSON.stringify(arr)); }
+    function broadcast(msg){ if('BroadcastChannel' in window){ new BroadcastChannel(CHANNEL_NAME).postMessage(msg); } localStorage.setItem('fusa_event', JSON.stringify({m:msg,t:Date.now()})); }
+    function prettyServiceName(k){ switch(k){ case 'policia': return 'Policía'; case 'transito': return 'Tránsito'; case 'bomberos': return 'Bomberos'; case 'ambulancia': return 'Ambulancias'; default: return k; } }
+    function statusColor(code){ return code==='ESP' ? '#6c757d' : code==='CAM' ? '#ffb020' : '#28a745'; }
+
+    async function hashPassword(password){
+      const enc = new TextEncoder();
+      const data = enc.encode(password);
+      const hbuf = await crypto.subtle.digest('SHA-256', data);
+      return Array.from(new Uint8Array(hbuf)).map(b=>b.toString(16).padStart(2,'0')).join('');
+    }
+
+    function addAudit({ actor='anon', action='', target='', details='' }){
+      const entry = { id: uid('a'), actor, action, target, details, ts: new Date().toISOString() };
+      const arr = loadAudit(); arr.push(entry); saveAudit(arr);
+      broadcast({ type:'audit', audit: entry });
+    }
+
+    // ensure admin exists
+    (async function ensureAdmin(){
+      let users = loadUsers();
+      if(!users.some(u=>u.role === 'admin')){
+        const passHash = await hashPassword('admin123');
+        const admin = { id: uid('u'), username: 'admin', passHash, role: 'admin', service: 'admin', created_at: new Date().toISOString() };
+        users.push(admin); saveUsers(users);
+        addAudit({ actor:'system', action:'crear_admin_por_defecto', target:'admin', details:'admin123 (cambiar)' });
+        console.log('Cuenta admin por defecto creada: admin / admin123');
+      }
+    })();
+
+    /* ---------- DOM refs ---------- */
+    const btnOpenLogin = document.getElementById('btnOpenLogin');
+    const btnLogoutTop = document.getElementById('btnLogoutTop');
+    const currentUserDisplay = document.getElementById('currentUser');
+
+    const loginModal = document.getElementById('loginModal');
+    const loginRole = document.getElementById('loginRole');
+    const loginService = document.getElementById('loginService');
+    const loginServiceRow = document.getElementById('loginServiceRow');
+    const loginUser = document.getElementById('loginUser');
+    const loginPass = document.getElementById('loginPass');
+    const loginCreate = document.getElementById('loginCreate');
+    const btnCloseLogin = document.getElementById('btnCloseLogin');
+    const btnDoLogin = document.getElementById('btnDoLogin');
+
+    const accountIconArea = document.getElementById('accountIconArea');
+    const accountIcon = document.getElementById('accountIcon');
+    const accountLabel = document.getElementById('accountLabel');
+
+    const citizenPanel = document.getElementById('citizenPanel');
+    const servicesContainer = document.getElementById('servicesContainer');
+    const recentReports = document.getElementById('recentReports');
+
+    const servicePanel = document.getElementById('servicePanel');
+    const btnUseMyLoc = document.getElementById('btnUseMyLoc');
+    const btnClearRoute = document.getElementById('btnClearRoute');
+    const svcDashboard = document.getElementById('svcDashboard');
+    const svcReports = document.getElementById('svcReports');
+
+    const adminPanel = document.getElementById('adminPanel');
+    const adminActions = document.getElementById('adminActions');
+    const btnShowUsers = document.getElementById('btnShowUsers');
+    const btnShowReports = document.getElementById('btnShowReports');
+    const btnShowAudit = document.getElementById('btnShowAudit');
+    const btnExportCSV = document.getElementById('btnExportCSV');
+    const btnDeleteAll = document.getElementById('btnDeleteAll');
+    const adminUsers = document.getElementById('adminUsers');
+    const userList = document.getElementById('userList');
+    const adminReports = document.getElementById('adminReports');
+    const adminReportList = document.getElementById('adminReportList');
+    const adminAudit = document.getElementById('adminAudit');
+    const auditList = document.getElementById('auditList');
+    const btnExportAuditCSV = document.getElementById('btnExportAuditCSV');
+    const btnClearAudit = document.getElementById('btnClearAudit');
+
+    /* ---------- State ---------- */
+    let loggedService = null; // { service, user, loc: {lat,lng} }
+    let loggedAdmin = null;   // { username }
+
+    /* ---------- MAP ---------- */
+    const map = L.map('map', { center:[4.350, -74.480], zoom:13 });
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom:19 }).addTo(map);
+    setTimeout(()=> map.invalidateSize(), 300);
+    const markersLayer = L.layerGroup().addTo(map);
+    const markerById = {};
+
+    let serviceMarker = null; // marker for service location
+    let routeLayer = null;    // current route polyline
+    let tempStepMarker = null;
+
+    /* ---------- Sync ---------- */
+    if('BroadcastChannel' in window){ const bc = new BroadcastChannel(CHANNEL_NAME); bc.onmessage = ev => handleExternal(ev.data); }
+    window.addEventListener('storage', (e)=>{ if(e.key === 'fusa_event' && e.newValue){ try{ const payload = JSON.parse(e.newValue); handleExternal(payload.m); }catch{} }});
+    function handleExternal(msg){
+      if(!msg || !msg.type) return;
+      if(msg.type === 'created'){ const arr = loadReports(); if(!arr.some(r=>r.id===msg.report.id)){ arr.push(msg.report); saveReports(arr); } addAudit({ actor:'system', action:'report_created_sync', target: msg.report.id, details: msg.report.service }); }
+      else if(msg.type === 'updated'){ const arr = loadReports(); const idx = arr.findIndex(r=>r.id===msg.report.id); if(idx>=0){ arr[idx]=msg.report; saveReports(arr); } addAudit({ actor:'system', action:'report_updated_sync', target: msg.report.id, details: msg.report.status }); }
+      else if(msg.type === 'deleted'){ let arr = loadReports(); arr = arr.filter(r=>r.id!==msg.id); saveReports(arr); addAudit({ actor:'system', action:'report_deleted_sync', target: msg.id, details:'' }); }
+      else if(msg.type === 'audit'){ const audits = loadAudit(); audits.push(msg.audit); saveAudit(audits); }
+      renderAll();
+    }
+
+    /* ---------- Login modal ---------- */
+    btnOpenLogin.addEventListener('click', ()=>{
+      loginModal.style.display = 'flex';
+      loginRole.value = 'service'; loginServiceRow.style.display = 'block';
+      loginUser.value = ''; loginPass.value = ''; loginCreate.checked = false;
+    });
+    btnCloseLogin.addEventListener('click', ()=> loginModal.style.display = 'none');
+    loginRole.addEventListener('change', ()=> {
+      if(loginRole.value === 'service'){ loginServiceRow.style.display = 'block'; loginCreate.disabled = false; }
+      else { loginServiceRow.style.display = 'none'; loginCreate.checked = false; loginCreate.disabled = true; }
+    });
+
+    btnDoLogin.addEventListener('click', async ()=>{
+      const role = loginRole.value;
+      const username = (loginUser.value || '').trim();
+      const pass = loginPass.value || '';
+      const create = loginCreate.checked;
+      const svc = loginService.value;
+
+      if(!username || !pass){ alert('Usuario y contraseña obligatorios.'); return; }
+
+      if(role === 'service'){
+        const users = loadUsers();
+        let match = users.find(u => u.username === username && u.service === svc && u.role === 'service');
+        if(!match && create){
+          const h = await hashPassword(pass);
+          const acct = { id: uid('u'), username, passHash: h, role:'service', service: svc, created_at: new Date().toISOString() };
+          users.push(acct); saveUsers(users);
+          addAudit({ actor: 'system', action:'crear_cuenta_via_login', target: username, details: `${svc}` });
+          match = acct;
+          alert('Cuenta creada y autenticada (local).');
+        }
+        if(!match){ alert('Cuenta no encontrada. Puedes marcar "Crear cuenta" para crearla (servicio).'); return; }
+        const h2 = await hashPassword(pass);
+        if(h2 !== match.passHash){ alert('Contraseña incorrecta.'); return; }
+        // login OK
+        loggedService = { service: svc, user: username, loc: null };
+        showServiceSessionUI();
+        addAudit({ actor: username, action:'login_servicio', target: svc, details:'' });
+        loginModal.style.display = 'none';
+        return;
+      }
+
+      if(role === 'admin'){
+        const users = loadUsers();
+        const match = users.find(u => u.username === username && u.role === 'admin');
+        if(!match){ alert('Cuenta admin no encontrada.'); return; }
+        const h = await hashPassword(pass);
+        if(h !== match.passHash){ alert('Contraseña incorrecta.'); return; }
+        loggedAdmin = { username };
+        showAdminSessionUI();
+        addAudit({ actor: username, action:'login_admin', target:'admin_panel', details:'' });
+        loginModal.style.display = 'none';
+        return;
+      }
+    });
+
+    /* ---------- Session UI ---------- */
+    function getIconFor(serviceOrRole){
+      switch(serviceOrRole){
+        case 'policia': return '🚓';
+        case 'transito': return '🚦';
+        case 'bomberos': return '🚒';
+        case 'ambulancia': return '🚑';
+        case 'admin': return '🛡️';
+        default: return '👤';
+      }
+    }
+
+    function showServiceSessionUI(){
+      citizenPanel.style.display = 'none';
+      accountIconArea.style.display = 'block';
+      accountIcon.textContent = getIconFor(loggedService.service);
+      accountLabel.textContent = `${prettyServiceName(loggedService.service)} — ${loggedService.user}`;
+      currentUserDisplay.textContent = `Servicio: ${prettyServiceName(loggedService.service)} — ${loggedService.user}`;
+      btnOpenLogin.style.display = 'none'; btnLogoutTop.style.display = 'inline-block';
+      servicePanel.style.display = 'block'; svcDashboard.style.display = 'block';
+      adminPanel.style.display = 'none'; adminActions.style.display = 'none';
+      // add a draggable marker for service location (if not exists)
+      setServiceMarker([map.getCenter().lat, map.getCenter().lng]); // initial marker at center
+      renderAll();
+    }
+
+    function showAdminSessionUI(){
+      citizenPanel.style.display = 'none';
+      accountIconArea.style.display = 'block';
+      accountIcon.textContent = getIconFor('admin');
+      accountLabel.textContent = `Administrador — ${loggedAdmin.username}`;
+      currentUserDisplay.textContent = `Administrador: ${loggedAdmin.username}`;
+      btnOpenLogin.style.display = 'none'; btnLogoutTop.style.display = 'inline-block';
+      adminPanel.style.display = 'block'; adminActions.style.display = 'block';
+      servicePanel.style.display = 'none';
+      renderAll();
+    }
+
+    function hideSessionUI(){
+      accountIconArea.style.display = 'none';
+      accountIcon.textContent = '';
+      accountLabel.textContent = '';
+      currentUserDisplay.textContent = 'No autenticado';
+      btnOpenLogin.style.display = 'inline-block'; btnLogoutTop.style.display = 'none';
+      citizenPanel.style.display = 'block';
+      svcDashboard.style.display = 'none'; servicePanel.style.display = 'none';
+      adminPanel.style.display = 'none'; adminActions.style.display = 'none';
+      // remove service marker and route
+      if(serviceMarker){ map.removeLayer(serviceMarker); serviceMarker = null; }
+      if(routeLayer){ map.removeLayer(routeLayer); routeLayer = null; }
+      if(tempStepMarker){ map.removeLayer(tempStepMarker); tempStepMarker = null; }
+    }
+
+    btnLogoutTop.addEventListener('click', ()=>{
+      if(loggedService){ addAudit({ actor: loggedService.user, action:'logout_servicio', target: loggedService.service, details:'' }); loggedService = null; }
+      if(loggedAdmin){ addAudit({ actor: loggedAdmin.username, action:'logout_admin', target:'admin_panel', details:'' }); loggedAdmin = null; }
+      hideSessionUI();
+      renderAll();
+    });
+
+    /* ---------- Service location handling ---------- */
+    function setServiceMarker([lat,lng]){
+      // place or move draggable marker representing service current location
+      if(serviceMarker) {
+        serviceMarker.setLatLng([lat,lng]);
+      } else {
+        serviceMarker = L.marker([lat,lng], { draggable:true, title: 'Tu ubicación (arrástrame para ajustar)' }).addTo(map);
+        serviceMarker.on('dragend', (ev) => {
+          const p = ev.target.getLatLng();
+          if(loggedService) { loggedService.loc = { lat: p.lat, lng: p.lng }; addAudit({ actor: loggedService.user, action:'mover_ubicacion_servicio', target: loggedService.service, details:`${p.lat.toFixed(6)},${p.lng.toFixed(6)}` }); }
+        });
+      }
+      if(loggedService){ loggedService.loc = { lat, lng }; }
+      // keep marker visible and center a bit
+      map.setView([lat,lng], Math.max(map.getZoom(), 13));
+    }
+
+    // "Usar mi ubicación" button uses browser geolocation
+    btnUseMyLoc.addEventListener('click', ()=>{
+      if(!navigator.geolocation){ alert('Geolocalización no soportada'); return; }
+      btnUseMyLoc.disabled = true; btnUseMyLoc.textContent = 'Obteniendo...';
+      navigator.geolocation.getCurrentPosition(pos=>{
+        const lat = pos.coords.latitude; const lng = pos.coords.longitude;
+        setServiceMarker([lat,lng]);
+        btnUseMyLoc.disabled = false; btnUseMyLoc.textContent = 'Usar mi ubicación';
+        addAudit({ actor: loggedService ? loggedService.user : 'anon', action:'usar_geoloc', target: loggedService ? loggedService.service : 'unknown', details:`${lat.toFixed(6)},${lng.toFixed(6)}` });
+      }, err=>{
+        btnUseMyLoc.disabled = false; btnUseMyLoc.textContent = 'Usar mi ubicación';
+        alert('Error obteniendo ubicación: ' + (err.message || err.code));
+      }, { timeout:10000 });
+    });
+
+    btnClearRoute.addEventListener('click', ()=>{
+      if(routeLayer){ map.removeLayer(routeLayer); routeLayer = null; }
+      if(tempStepMarker){ map.removeLayer(tempStepMarker); tempStepMarker = null; }
+    });
+
+    /* ---------- Citizen reporting ---------- */
+    let currentServiceForReport = null;
+    servicesContainer.addEventListener('click', (e)=>{ const btn = e.target.closest('.svc-btn'); if(!btn) return; openReportModal(btn.dataset.service); });
+    function openReportModal(svc){
+      currentServiceForReport = svc;
+      document.getElementById('modalService').textContent = prettyServiceName(svc);
+      document.getElementById('modalBackdrop').style.display = 'flex';
+      document.getElementById('inputAsunto').value=''; document.getElementById('inputLat').value=''; document.getElementById('inputLng').value='';
+      if(navigator.geolocation){ navigator.geolocation.getCurrentPosition(p=>{ document.getElementById('inputLat').value = p.coords.latitude.toFixed(6); document.getElementById('inputLng').value = p.coords.longitude.toFixed(6); }, ()=>{}, { timeout:7000 }); }
+    }
+    document.getElementById('btnCancelModal').addEventListener('click', ()=> document.getElementById('modalBackdrop').style.display='none');
+    document.getElementById('btnReport').addEventListener('click', ()=>{
+      const asunto = document.getElementById('inputAsunto').value.trim();
+      let lat = parseFloat(document.getElementById('inputLat').value);
+      let lng = parseFloat(document.getElementById('inputLng').value);
+      if(!asunto){ alert('Escribe el asunto.'); return; }
+      if(isNaN(lat) || isNaN(lng)){
+        const manual = prompt('No se obtuvo ubicación. Ingresa lat,lng (ej. 4.350,-74.480):');
+        if(!manual) return;
+        const parts = manual.split(',').map(s=>parseFloat(s.trim()));
+        if(parts.length<2 || parts.some(p=>isNaN(p))){ alert('Coordenadas inválidas'); return; }
+        lat = parts[0]; lng = parts[1];
+      }
+      const report = { id: uid('r'), service: currentServiceForReport, subject: asunto, status:'ESP', lat, lng, created_at:new Date().toISOString(), updated_at:new Date().toISOString(), history:[{at:new Date().toISOString(),by:'ciudadano',status:'ESP'}] };
+      const arr = loadReports(); arr.push(report); saveReports(arr);
+      addAudit({ actor:'ciudadano', action:'crear_reporte', target: report.id, details: `${report.service} | ${report.subject}` });
+      broadcast({ type:'created', report });
+      document.getElementById('modalBackdrop').style.display='none';
+      renderAll();
+      map.setView([lat,lng],15);
+    });
+
+    /* ---------- Markers & interactions ---------- */
+    function renderMarkers(){
+      markersLayer.clearLayers();
+      Object.keys(markerById).forEach(k=>delete markerById[k]);
+      const arr = loadReports();
+      arr.forEach(r=>{
+        const color = statusColor(r.status);
+        const marker = L.circleMarker([r.lat, r.lng], { radius:10, fillOpacity:0.95, color:'#222', weight:1, fillColor: color })
+          .bindTooltip(`<strong>${prettyServiceName(r.service)}</strong><br>${r.subject}`, {sticky:true});
+        marker.on('click', ()=> onMarkerClick(r));
+        marker.addTo(markersLayer);
+        markerById[r.id] = marker;
+      });
+    }
+
+    function onMarkerClick(report){
+      if(loggedService && loggedService.service === report.service){ openServiceReportModal(report); return; }
+      if(loggedAdmin){ openAdminReportModal(report); return; }
+      alert(`Reporte: ${report.subject}\nServicio: ${prettyServiceName(report.service)}\nEstado: ${STATUSES.find(s=>s.code===report.status).label}`);
+    }
+
+    /* ---------- Helpers to format instructions ---------- */
+    function fmtDistance(m){ if(m>=1000) return (m/1000).toFixed(2) + ' km'; return Math.round(m) + ' m'; }
+    function fmtDuration(sec){ if(sec<60) return Math.round(sec) + ' s'; const m = Math.round(sec/60); return m + ' min'; }
+    function stepInstruction(step){
+      const mv = (step && step.maneuver) ? step.maneuver : null;
+      if(mv && mv.instruction) return mv.instruction;
+      let instr = '';
+      if(mv && mv.type) instr += mv.type.replace(/_/g,' ');
+      if(step.name) instr += (instr ? ' hacia ' : '') + step.name;
+      if(!instr) instr = 'Sigue la ruta';
+      return instr;
+    }
+
+    /* ---------- Service modal with turn-by-turn ---------- */
+    async function openServiceReportModal(report){
+      if(!loggedService){ alert('Debes iniciar sesión como servicio para gestionar este reporte.'); return; }
+      const overlay = document.createElement('div'); overlay.style.position='fixed'; overlay.style.inset='0'; overlay.style.background='rgba(10,12,20,0.45)'; overlay.style.display='flex'; overlay.style.alignItems='center'; overlay.style.justifyContent='center'; overlay.style.zIndex='10000';
+      const box = document.createElement('div'); box.className='modal'; box.style.minWidth='520px';
+      box.innerHTML = `
+        <div style="font-weight:700; margin-bottom:6px;">${prettyServiceName(report.service)} — ${report.subject}</div>
+        <div class="muted" style="font-size:13px;">Creado: ${new Date(report.created_at).toLocaleString()}</div>
+
+        <div style="margin-top:8px;">
+          <label class="muted">Cambiar estado</label>
+          <div style="margin-top:6px;">${STATUSES.map(s=>`<button data-s="${s.code}" class="btn secondary" style="margin-right:6px;margin-top:6px;">${s.label}</button>`).join('')}</div>
+        </div>
+
+        <div style="margin-top:12px; display:flex;gap:12px;">
+          <div style="flex:1;">
+            <div style="font-size:12px;color:#666">Ubicación: ${report.lat.toFixed(6)}, ${report.lng.toFixed(6)}</div>
+
+            <div style="display:flex;gap:8px; justify-content:flex-start; margin-top:8px;">
+              <button id="svcRoute" class="btn">Mostrar ruta</button>
+              <button id="svcCenter" class="btn secondary">Centrar</button>
+              <button id="svcClose" class="btn" style="margin-left:8px">Cerrar</button>
+            </div>
+
+            <div id="svcRouteInfo" class="route-info" style="display:none;"></div>
+            <div id="svcSteps" class="steps-list" style="display:none;"></div>
+          </div>
+
+          <div style="width:260px; border-left:1px solid #f0f3f8; padding-left:10px;">
+            <div style="font-weight:700; margin-bottom:6px;">Mapa / Control</div>
+            <div class="small-muted">Puedes arrastrar tu marcador en el mapa para ajustar origen.</div>
+            <div style="margin-top:6px;">
+              <button id="svcTakeMyLoc" class="btn secondary" style="width:100%;">Usar mi ubicación ahora</button>
+            </div>
+          </div>
+        </div>
+      `;
+      overlay.appendChild(box); document.body.appendChild(overlay);
+
+      box.querySelector('#svcCenter').addEventListener('click', ()=> { const m = markerById[report.id]; if(m){ map.setView(m.getLatLng(),16); m.openTooltip(); } });
+      box.querySelector('#svcClose').addEventListener('click', ()=> { overlay.remove(); if(tempStepMarker){ map.removeLayer(tempStepMarker); tempStepMarker=null;} });
+
+      box.querySelectorAll('button[data-s]').forEach(b=>{
+        b.addEventListener('click', ()=>{
+          const newS = b.dataset.s; if(newS === report.status){ alert('Estado igual.'); return; }
+          const arr = loadReports(); const idx = arr.findIndex(r=>r.id===report.id); if(idx<0){ alert('No encontrado'); overlay.remove(); return; }
+          arr[idx].status = newS; arr[idx].updated_at = new Date().toISOString(); arr[idx].history = arr[idx].history || []; arr[idx].history.push({ at: new Date().toISOString(), by: loggedService.user, status: newS });
+          saveReports(arr); broadcast({ type:'updated', report: arr[idx] }); addAudit({ actor: loggedService.user, action:'cambiar_estado', target: report.id, details: newS }); overlay.remove(); renderAll();
+        });
+      });
+
+      // "Usar mi ubicación ahora" inside modal
+      box.querySelector('#svcTakeMyLoc').addEventListener('click', ()=>{
+        if(!navigator.geolocation){ alert('Geolocalización no soportada'); return; }
+        box.querySelector('#svcTakeMyLoc').disabled = true;
+        navigator.geolocation.getCurrentPosition(p=>{
+          setServiceMarker([p.coords.latitude, p.coords.longitude]);
+          box.querySelector('#svcTakeMyLoc').disabled = false;
+        }, err=>{
+          box.querySelector('#svcTakeMyLoc').disabled = false;
+          alert('Error geoloc: ' + (err.message || err.code));
+        }, { timeout:10000 });
+      });
+
+      // Route button: request steps=true
+      box.querySelector('#svcRoute').addEventListener('click', async ()=>{
+        if(!loggedService || !loggedService.loc){ alert('Primero establece tu ubicación (Usar mi ubicación) o arrastra el marcador en el mapa.'); return; }
+        const from = loggedService.loc;
+        const to = { lat: report.lat, lng: report.lng };
+        const infoEl = box.querySelector('#svcRouteInfo');
+        const stepsEl = box.querySelector('#svcSteps');
+        try {
+          // steps=true returns turn-by-turn steps inside legs[].steps
+          const url = `https://router.project-osrm.org/route/v1/driving/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson&alternatives=false&steps=true`;
+          const res = await fetch(url);
+          if(!res.ok){ throw new Error('Error en servicio de rutas'); }
+          const data = await res.json();
+          if(!data.routes || data.routes.length === 0){ throw new Error('Sin ruta encontrada'); }
+          const route = data.routes[0];
+          const coords = route.geometry.coordinates.map(c => [c[1], c[0]]);
+          if(routeLayer) { map.removeLayer(routeLayer); routeLayer = null; }
+          routeLayer = L.polyline(coords, { color:'#0077cc', weight:5, opacity:0.85 }).addTo(map);
+
+          // fit
+          map.fitBounds(routeLayer.getBounds().pad(0.2));
+
+          // show distance/time
+          const distanceMeters = route.distance || 0;
+          const durationSeconds = route.duration || 0;
+          infoEl.style.display = 'block';
+          infoEl.innerHTML = `<strong>Distancia:</strong> ${ (distanceMeters/1000).toFixed(2) } km — <strong>Tiempo estimado:</strong> ${ Math.round(durationSeconds/60) } min`;
+
+          // build steps list (concatenate all legs steps)
+          const legs = route.legs || [];
+          const steps = legs.flatMap(leg => leg.steps || []);
+          stepsEl.innerHTML = '';
+          if(steps.length === 0){
+            stepsEl.style.display = 'block';
+            stepsEl.innerHTML = '<div class="muted">No hay pasos disponibles para esta ruta.</div>';
+          } else {
+            stepsEl.style.display = 'block';
+            steps.forEach((st, idx)=>{
+              const inst = stepInstruction(st);
+              const dist = fmtDistance(st.distance || 0);
+              const dur = fmtDuration(st.duration || 0);
+              const li = document.createElement('div'); li.className='step-item';
+              li.innerHTML = `<div class="step-title">${idx+1}. ${inst}</div><div class="small-muted">${dist} • ${dur}</div>`;
+              // click: center to maneuver location and add a temporary marker
+              li.addEventListener('click', ()=>{
+                const mv = st.maneuver || {};
+                const coord = mv.location ? [mv.location[1], mv.location[0]] : (st.geometry && st.geometry.coordinates ? [st.geometry.coordinates[0][1], st.geometry.coordinates[0][0]] : [from.lat, from.lng]);
+                map.setView(coord, 17);
+                if(tempStepMarker){ map.removeLayer(tempStepMarker); tempStepMarker = null; }
+                tempStepMarker = L.marker(coord, { title: `Paso ${idx+1}` }).addTo(map);
+                tempStepMarker.bindPopup(`<strong>Paso ${idx+1}</strong><br>${inst}<br><small>${dist} • ${dur}</small>`).openPopup();
+              });
+              stepsEl.appendChild(li);
+            });
+          }
+
+          addAudit({ actor: loggedService.user, action:'ver_ruta_pasos', target: report.id, details:`dist ${(distanceMeters/1000).toFixed(2)} km, dur ${Math.round(durationSeconds/60)} min, pasos ${steps.length}` });
+        } catch(err){
+          infoEl.style.display = 'block';
+          infoEl.textContent = 'No fue posible obtener la ruta: ' + err.message;
+        }
+      });
+    }
+
+    /* ---------- Admin modal with turn-by-turn ---------- */
+    async function openAdminReportModal(report){
+      if(!loggedAdmin){ alert('Inicia sesión como admin.'); return; }
+      const overlay = document.createElement('div'); overlay.style.position='fixed'; overlay.style.inset='0'; overlay.style.background='rgba(10,12,20,0.45)'; overlay.style.display='flex'; overlay.style.alignItems='center'; overlay.style.justifyContent='center'; overlay.style.zIndex='10000';
+      const box = document.createElement('div'); box.className='modal'; box.style.minWidth='540px';
+      box.innerHTML = `
+        <div style="font-weight:700; margin-bottom:6px;">ADMIN — ${prettyServiceName(report.service)} — ${report.subject}</div>
+        <div class="muted" style="font-size:13px;">Creado: ${new Date(report.created_at).toLocaleString()}</div>
+        <div style="margin-top:8px;">
+          <label class="muted">Cambiar estado</label>
+          <div style="margin-top:6px;">${STATUSES.map(s=>`<button data-s="${s.code}" class="btn secondary" style="margin-right:6px;margin-top:6px;">${s.label}</button>`).join('')}</div>
+        </div>
+
+        <div style="margin-top:12px; display:flex;gap:12px;">
+          <div style="flex:1;">
+            <div style="font-size:12px;color:#666">Ubicación: ${report.lat.toFixed(6)}, ${report.lng.toFixed(6)}</div>
+            <div style="display:flex;gap:8px; justify-content:flex-start; margin-top:8px;">
+              <button id="admRoute" class="btn">Mostrar ruta (desde centro)</button>
+              <button id="admCenter" class="btn secondary">Centrar</button>
+              <button id="admClose" class="btn" style="margin-left:8px">Cerrar</button>
+            </div>
+            <div id="admRouteInfo" class="route-info" style="display:none;"></div>
+            <div id="admSteps" class="steps-list" style="display:none;"></div>
+          </div>
+          <div style="width:220px; border-left:1px solid #f0f3f8; padding-left:10px;">
+            <div style="font-weight:700; margin-bottom:6px;">Control</div>
+            <div class="small-muted">La ruta de admin usa el centro actual del mapa como origen.</div>
+          </div>
+        </div>
+      `;
+      overlay.appendChild(box); document.body.appendChild(overlay);
+
+      box.querySelector('#admCenter').addEventListener('click', ()=> { const m = markerById[report.id]; if(m){ map.setView(m.getLatLng(),16); m.openTooltip(); } });
+      box.querySelector('#admClose').addEventListener('click', ()=> { overlay.remove(); if(tempStepMarker){ map.removeLayer(tempStepMarker); tempStepMarker=null;} });
+
+      box.querySelectorAll('button[data-s]').forEach(b=>{
+        b.addEventListener('click', ()=>{
+          const newS = b.dataset.s; if(newS === report.status){ alert('Estado igual.'); return; }
+          const arr = loadReports(); const idx = arr.findIndex(r=>r.id===report.id); if(idx<0){ alert('No encontrado'); overlay.remove(); return; }
+          arr[idx].status = newS; arr[idx].updated_at = new Date().toISOString(); arr[idx].history = arr[idx].history || []; arr[idx].history.push({ at: new Date().toISOString(), by: loggedAdmin.username, status: newS });
+          saveReports(arr); broadcast({ type:'updated', report: arr[idx] }); addAudit({ actor: loggedAdmin.username, action:'cambiar_estado', target: report.id, details: newS }); overlay.remove(); renderAll(); renderAdminReports();
+        });
+      });
+
+      box.querySelector('#admRoute').addEventListener('click', async ()=>{
+        const fromLat = map.getCenter().lat;
+        const fromLng = map.getCenter().lng;
+        const toLat = report.lat, toLng = report.lng;
+        const infoEl = box.querySelector('#admRouteInfo');
+        const stepsEl = box.querySelector('#admSteps');
+        try{
+          const url = `https://router.project-osrm.org/route/v1/driving/${fromLng},${fromLat};${toLng},${toLat}?overview=full&geometries=geojson&alternatives=false&steps=true`;
+          const res = await fetch(url);
+          if(!res.ok) throw new Error('Error en servicio de rutas');
+          const data = await res.json();
+          if(!data.routes || data.routes.length === 0) throw new Error('Sin ruta encontrada');
+          const route = data.routes[0];
+          const coords = route.geometry.coordinates.map(c => [c[1], c[0]]);
+          if(routeLayer) { map.removeLayer(routeLayer); routeLayer = null; }
+          routeLayer = L.polyline(coords, { color:'#8b00a1', weight:5, opacity:0.85, dashArray:'6,4' }).addTo(map);
+          map.fitBounds(routeLayer.getBounds().pad(0.2));
+          const distanceMeters = route.distance || 0;
+          const durationSeconds = route.duration || 0;
+          infoEl.style.display = 'block';
+          infoEl.innerHTML = `<strong>Distancia:</strong> ${ (distanceMeters/1000).toFixed(2) } km — <strong>Tiempo estimado:</strong> ${ Math.round(durationSeconds/60) } min`;
+
+          // steps
+          const legs = route.legs || [];
+          const steps = legs.flatMap(leg => leg.steps || []);
+          stepsEl.innerHTML = '';
+          if(steps.length === 0){ stepsEl.style.display='block'; stepsEl.innerHTML = '<div class="muted">No hay pasos disponibles.</div>'; }
+          else {
+            stepsEl.style.display='block';
+            steps.forEach((st, idx)=>{
+              const inst = stepInstruction(st);
+              const dist = fmtDistance(st.distance || 0);
+              const dur = fmtDuration(st.duration || 0);
+              const li = document.createElement('div'); li.className='step-item';
+              li.innerHTML = `<div class="step-title">${idx+1}. ${inst}</div><div class="small-muted">${dist} • ${dur}</div>`;
+              li.addEventListener('click', ()=>{
+                const mv = st.maneuver || {};
+                const coord = mv.location ? [mv.location[1], mv.location[0]] : (st.geometry && st.geometry.coordinates ? [st.geometry.coordinates[0][1], st.geometry.coordinates[0][0]] : [fromLat, fromLng]);
+                map.setView(coord, 17);
+                if(tempStepMarker){ map.removeLayer(tempStepMarker); tempStepMarker = null; }
+                tempStepMarker = L.marker(coord, { title: `Paso ${idx+1}` }).addTo(map);
+                tempStepMarker.bindPopup(`<strong>Paso ${idx+1}</strong><br>${inst}<br><small>${dist} • ${dur}</small>`).openPopup();
+              });
+              stepsEl.appendChild(li);
+            });
+          }
+
+          addAudit({ actor: loggedAdmin.username, action:'ver_ruta_pasos_admin', target: report.id, details:`dist ${(distanceMeters/1000).toFixed(2)} km, dur ${Math.round(durationSeconds/60)} min, pasos ${steps.length}` });
+
+        } catch(err){
+          infoEl.style.display = 'block';
+          infoEl.textContent = 'No fue posible obtener la ruta: ' + err.message;
+        }
+      });
+    }
+
+    /* ---------- Render lists ---------- */
+    function renderRecentReports(){
+      const arr = loadReports().slice().reverse();
+      recentReports.innerHTML = '';
+      if(arr.length === 0){ recentReports.innerHTML = '<div class="muted">No hay reportes aún.</div>'; return; }
+      arr.forEach(r=>{
+        const item = document.createElement('div'); item.className='report-item';
+        item.innerHTML = `
+          <div style="flex:1;">
+            <div style="font-weight:700;">${prettyServiceName(r.service)}</div>
+            <div class="muted">${r.subject}</div>
+            <div class="muted" style="font-size:12px;">${new Date(r.created_at).toLocaleString()}</div>
+          </div>
+          <div style="display:flex;flex-direction:column;align-items:flex-end;">
+            <div class="status-tag ${r.status==='ESP'?'st-ESP':r.status==='CAM'?'st-CAM':'st-AT'}">${STATUSES.find(s=>s.code===r.status).label}</div>
+            <button class="btn secondary" style="margin-top:8px;" data-action="center" data-id="${r.id}">Ver</button>
+          </div>
+        `;
+        item.querySelector('button[data-action="center"]').addEventListener('click', ()=> { const m = markerById[r.id]; if(m){ map.setView(m.getLatLng(), 16); m.openTooltip(); } });
+        recentReports.appendChild(item);
+      });
+    }
+
+    function renderServiceList(){
+      if(!loggedService){ svcReports.innerHTML = '<div class="muted">Inicia sesión como servicio para ver reportes.</div>'; return; }
+      const arr = loadReports().filter(r=>r.service === loggedService.service).slice().reverse();
+      svcReports.innerHTML = '';
+      if(arr.length===0){ svcReports.innerHTML = '<div class="muted">No hay reportes para este servicio.</div>'; return; }
+      arr.forEach(r=>{
+        const item = document.createElement('div'); item.className='report-item';
+        item.innerHTML = `
+          <div style="flex:1;">
+            <div style="font-weight:700;">${r.subject}</div>
+            <div class="muted" style="font-size:13px;">${new Date(r.created_at).toLocaleString()}</div>
+            <div class="muted" style="font-size:12px;">Ubicación: ${r.lat.toFixed(6)}, ${r.lng.toFixed(6)}</div>
+          </div>
+          <div style="display:flex;flex-direction:column;align-items:flex-end;">
+            <div class="status-tag ${r.status==='ESP'?'st-ESP':r.status==='CAM'?'st-CAM':'st-AT'}">${STATUSES.find(s=>s.code===r.status).label}</div>
+            <div style="margin-top:8px;">
+              <button class="btn" data-action="open" data-id="${r.id}">Abrir</button>
+            </div>
+          </div>
+        `;
+        item.querySelector('button[data-action="open"]').addEventListener('click', ()=> { const m = markerById[r.id]; if(m){ map.setView(m.getLatLng(), 16); m.openTooltip(); } openServiceReportModal(r); });
+        svcReports.appendChild(item);
+      });
+    }
+
+    function renderUserList(){
+      const users = loadUsers();
+      userList.innerHTML = '';
+      if(users.length === 0){ userList.innerHTML = '<div class="muted">No hay cuentas.</div>'; return; }
+      users.forEach(u=>{
+        const div = document.createElement('div'); div.className='user-item';
+        div.innerHTML = `<div><strong>${u.username}</strong> <span style="color:#666">(${u.role}${u.service && u.role==='service' ? ' / '+prettyServiceName(u.service): ''})</span><div style="font-size:12px;color:#666">${new Date(u.created_at).toLocaleString()}</div></div>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <button data-id="${u.id}" class="btn secondary btn-change">Cambiar pass</button>
+            <button data-id="${u.id}" class="btn secondary btn-delete">Eliminar</button>
+          </div>`;
+        div.querySelector('.btn-change').addEventListener('click', async ()=>{
+          if(!loggedAdmin){ alert('Inicia como admin.'); return; }
+          const newPass = prompt(`Nueva contraseña para ${u.username}:`);
+          if(!newPass) return;
+          const h = await hashPassword(newPass);
+          const usersArr = loadUsers(); const idx = usersArr.findIndex(x=>x.id===u.id);
+          if(idx<0){ alert('Usuario no encontrado'); return; }
+          usersArr[idx].passHash = h; saveUsers(usersArr);
+          addAudit({ actor: loggedAdmin.username, action:'cambiar_password', target: u.username, details: `por admin ${loggedAdmin.username}` });
+          alert('Contraseña actualizada.');
+          renderUserList();
+        });
+        div.querySelector('.btn-delete').addEventListener('click', ()=>{
+          if(!loggedAdmin){ alert('Inicia sesión como admin.'); return; }
+          if(!confirm('Eliminar cuenta local?')) return;
+          let arr = loadUsers(); arr = arr.filter(x=>x.id !== u.id); saveUsers(arr);
+          addAudit({ actor: loggedAdmin.username, action:'eliminar_cuenta', target: u.username, details: `${u.role}/${u.service || 'N/A'}` });
+          renderUserList();
+          if(loggedService && loggedService.user === u.username){ loggedService = null; hideSessionUI(); }
+          if(loggedAdmin && loggedAdmin.username === u.username){ loggedAdmin = null; hideSessionUI(); }
+        });
+        userList.appendChild(div);
+      });
+    }
+
+    function renderAdminReports(){
+      const arr = loadReports().slice().reverse();
+      adminReportList.innerHTML = '';
+      if(arr.length === 0){ adminReportList.innerHTML = '<div class="muted">No hay reportes.</div>'; return; }
+      arr.forEach(r=>{
+        const item = document.createElement('div'); item.className='report-item';
+        item.innerHTML = `
+          <div style="flex:1;">
+            <div style="font-weight:700;">[${prettyServiceName(r.service)}] ${r.subject}</div>
+            <div class="muted" style="font-size:13px;">${new Date(r.created_at).toLocaleString()}</div>
+            <div class="muted" style="font-size:12px;">Ubicación: ${r.lat.toFixed(6)}, ${r.lng.toFixed(6)}</div>
+          </div>
+          <div style="display:flex;flex-direction:column;align-items:flex-end;">
+            <div class="status-tag ${r.status==='ESP'?'st-ESP':r.status==='CAM'?'st-CAM':'st-AT'}">${STATUSES.find(s=>s.code===r.status).label}</div>
+            <div style="margin-top:8px; display:flex; gap:6px;">
+              <button class="btn" data-action="open" data-id="${r.id}">Abrir</button>
+              <button class="btn secondary" data-action="del" data-id="${r.id}">Eliminar</button>
+            </div>
+          </div>
+        `;
+        item.querySelector('button[data-action="open"]').addEventListener('click', ()=> openAdminReportModal(r));
+        item.querySelector('button[data-action="del"]').addEventListener('click', ()=>{
+          if(!confirm('Eliminar este reporte?')) return;
+          let arr2 = loadReports(); arr2 = arr2.filter(x=>x.id !== r.id); saveReports(arr2); broadcast({ type:'deleted', id:r.id }); addAudit({ actor: loggedAdmin ? loggedAdmin.username : 'admin-ui', action:'eliminar_reporte', target:r.id, details:`${r.service}|${r.subject}` }); renderAdminReports(); renderAll();
+        });
+        adminReportList.appendChild(item);
+      });
+    }
+
+    function renderAuditList(){
+      const arr = loadAudit().slice().reverse();
+      auditList.innerHTML = '';
+      if(arr.length === 0){ auditList.innerHTML = '<div class="muted">No hay eventos en auditoría.</div>'; return; }
+      arr.forEach(a=>{
+        const div = document.createElement('div'); div.className='audit-item';
+        div.innerHTML = `<div><strong>${a.action}</strong> — <span style="color:#444">${a.actor}</span></div>
+          <div style="font-size:13px;color:#555">${a.target} • ${a.details || ''}</div>
+          <div style="font-size:12px;color:#888;margin-top:6px;">${new Date(a.ts).toLocaleString()}</div>`;
+        auditList.appendChild(div);
+      });
+    }
+
+    /* ---------- Admin controls (single declarations) ---------- */
+    // event listeners for admin controls (single set)
+    btnShowUsers && btnShowUsers.addEventListener('click', ()=> { if(!loggedAdmin){ alert('Inicia como admin'); return; } adminUsers.style.display = adminUsers.style.display === 'none' ? 'block' : 'none'; if(adminUsers.style.display==='block') renderUserList(); });
+    btnShowReports && btnShowReports.addEventListener('click', ()=> { if(!loggedAdmin){ alert('Inicia como admin'); return; } adminReports.style.display = adminReports.style.display === 'none' ? 'block' : 'none'; if(adminReports.style.display==='block') renderAdminReports(); });
+    btnShowAudit && btnShowAudit.addEventListener('click', ()=> { if(!loggedAdmin){ alert('Inicia como admin'); return; } adminAudit.style.display = adminAudit.style.display === 'none' ? 'block' : 'none'; if(adminAudit.style.display==='block') renderAuditList(); });
+    btnExportCSV && btnExportCSV.addEventListener('click', ()=> { if(!loggedAdmin){ alert('Inicia como admin'); return; } exportReportsCSV(); });
+    btnDeleteAll && btnDeleteAll.addEventListener('click', ()=> { if(!loggedAdmin){ alert('Inicia como admin'); return; } if(!confirm('Borrar TODOS los reportes?')) return; saveReports([]); addAudit({ actor: loggedAdmin.username, action:'borrar_todos_reportes', target:'todos', details:'' }); broadcast({ type:'deleted_all' }); renderAll(); });
+    btnExportAuditCSV && btnExportAuditCSV.addEventListener('click', ()=> { if(!loggedAdmin){ alert('Inicia como admin'); return; } exportAuditCSV(); });
+    btnClearAudit && btnClearAudit.addEventListener('click', ()=> { if(!loggedAdmin){ alert('Inicia como admin'); return; } if(!confirm('Eliminar todo el registro de auditoría?')) return; saveAudit([]); addAudit({ actor: loggedAdmin.username, action:'limpiar_auditoria', target:'auditoria', details:'' }); renderAuditList(); });
+
+    function exportReportsCSV(){
+      const arr = loadReports(); if(arr.length===0){ alert('No hay reportes.'); return; }
+      const rows = [['id','service','subject','status','lat','lng','created_at','updated_at']];
+      arr.forEach(r=> rows.push([r.id, r.service, `"${r.subject.replace(/"/g,'""')}"`, r.status, r.lat, r.lng, r.created_at, r.updated_at]));
+      const csv = rows.map(r=>r.join(',')).join('\n');
+      const blob = new Blob([csv],{type:'text/csv;charset=utf-8;'}); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href=url; a.download='fusa_reportes.csv'; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+    }
+    function exportAuditCSV(){
+      const arr = loadAudit(); if(arr.length===0){ alert('No hay auditoría.'); return; }
+      const rows = [['id','actor','action','target','details','ts']];
+      arr.forEach(a=> rows.push([a.id, a.actor, `"${a.action}"`, `"${(a.target||'').toString().replace(/"/g,'""')}"`, `"${(a.details||'').toString().replace(/"/g,'""')}"`, a.ts]));
+      const csv = rows.map(r=>r.join(',')).join('\n');
+      const blob = new Blob([csv],{type:'text/csv;charset=utf-8;'}); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href=url; a.download='fusa_audit.csv'; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+    }
+
+    /* ---------- Main render ---------- */
+    function renderMarkers(){
+      markersLayer.clearLayers();
+      Object.keys(markerById).forEach(k=>delete markerById[k]);
+      const arr = loadReports();
+      arr.forEach(r=>{
+        const color = statusColor(r.status);
+        const marker = L.circleMarker([r.lat, r.lng], { radius:10, fillOpacity:0.95, color:'#222', weight:1, fillColor: color })
+          .bindTooltip(`<strong>${prettyServiceName(r.service)}</strong><br>${r.subject}`, {sticky:true});
+        marker.on('click', ()=> onMarkerClick(r));
+        marker.addTo(markersLayer);
+        markerById[r.id] = marker;
+      });
+    }
+
+    function renderAll(){
+      renderMarkers();
+      if(!loggedService && !loggedAdmin) renderRecentReports();
+      renderServiceList();
+      if(loggedAdmin){ renderAdminReports(); renderUserList(); renderAuditList(); }
+    }
+
+    renderAll();
+    setInterval(renderAll, 1400);
+
+    // expose small helpers
+    window.fusa = { loadReports, saveReports, loadUsers, saveUsers, loadAudit, saveAudit, hashPassword };
+
+    console.log('FusaSegura: implementado turn-by-turn (pasos). Haz clic en un paso para centrarlo en el mapa.');
+  </script>
+</body>
+</html>
